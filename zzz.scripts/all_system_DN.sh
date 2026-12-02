@@ -28,18 +28,10 @@ nrun=1
 
 # loop reads systems from system_list.txt in parameters
 while read system; do
-    for seed in ${seeds[@]}; do
-        # move to system directory and copy in pertinent files
-        mkdir ${sysdir}/${system}/003.DN_fl_seed${seed}/
-        cd ${sysdir}/${system}/003.DN_fl_seed${seed}/
-        
-
-        cp ${paramdir}/vdw_AMBER_parm99.defn ./vdw.defn
-        cp ${paramdir}/flex.defn ./flex.defn
-        cp ${paramdir}/flex_drive.tbl ./flex_drive.tbl
-        
-        # do a quick DOCK in-and-out to give the ligand a proper header
-        cat > calc_stats.in << EOF
+    cd ${sysdir}/${system}/001.files/
+    
+    # do a quick DOCK in-and-out to give the ligand a proper header
+    cat > calc_stats.in << EOF
 conformer_search_type                                        rigid
 use_internal_energy                                          no
 ligand_atom_file                                             ${sysdir}/${system}/001.files/${system}.lig.am1bcc.mol2
@@ -64,9 +56,9 @@ orient_ligand                                                no
 bump_filter                                                  no
 score_molecules                                              no
 atom_model                                                   all
-vdw_defn_file                                                vdw_de_novo.defn
-flex_defn_file                                               flex.defn
-flex_drive_file                                              flex_drive.tbl
+vdw_defn_file                                                ${paramdir}/vdw_de_novo.defn
+flex_defn_file                                               ${paramdir}/flex.defn
+flex_drive_file                                              ${paramdir}/flex_drive.tbl
 ligand_outfile_prefix                                        ${system}_lig_stat
 write_mol_solvation                                          no
 write_orientations                                           no
@@ -76,57 +68,71 @@ score_threshold                                              100.0
 rank_ligands                                                 no
 EOF
 
-        ${dockdir}/dock6 -i calc_stats.in -o calc_stats.out
+    ${dockdir}/dock6 -i calc_stats.in -o calc_stats.out
+    
+    echo "Current working directory: $PWD"
+    echo "Searching for ${system}_lig_stat_scored.mol2..."
+    
+    find "$sysdir" -name "${system}_lig_stat_scored.mol2" -print
+    
+    # extract relevant crystal ligand parameters and if they are outside the standard ranges, update
+    dn_constraint_upper_mol_wt="500.0"
+    dn_constraint_rot_bon="10"
+    dn_constraint_H_accept="10"
+    dn_constraint_H_don="5"
+    dn_constraint_formal_charge="2"
 
-        # extract relevant crystal ligand parameters and if they are outside the standard ranges, update
-        dn_constraint_upper_mol_wt="500.0"
-        dn_constraint_rot_bon="10"
-        dn_constraint_H_accept="10"
-        dn_constraint_H_don="5"
-        dn_constraint_formal_charge="2"
+    grep "Molecular_Weight:" ${system}_lig_stat_scored.mol2 > TMP_stat.txt
+    sed -i "s/#* *Molecular_Weight: *//g" TMP_stat.txt
+    stat=`cat TMP_stat.txt`
+        if (( $(echo "${stat} > ${dn_constraint_upper_mol_wt}" | bc -l) )); then
+                dn_constraint_upper_mol_wt=${stat}
+        fi
 
-        grep "Molecular_Weight:" ${system}_lig_stat_scored.mol2 > TMP_stat.txt
-        sed -i "s/#* *Molecular_Weight: *//g" TMP_stat.txt
-        stat=`cat TMP_stat.txt`
-            if (( $(echo "${stat} > ${dn_constraint_upper_mol_wt}" | bc -l) )); then
-                    dn_constraint_upper_mol_wt=${stat}
-            fi
+    grep "DOCK_Rotatable_Bonds:" ${system}_lig_stat_scored.mol2 > TMP_stat.txt; 
+    sed -i "s/#* *DOCK_Rotatable_Bonds: *//g" TMP_stat.txt; 
+    stat=`cat TMP_stat.txt`
+    if (( $(echo "${stat} > ${dn_constraint_rot_bon}" | bc -l) )); then
+        dn_constraint_rot_bon=${stat}
+    fi	
 
-        grep "DOCK_Rotatable_Bonds:" ${system}_lig_stat_scored.mol2 > TMP_stat.txt; 
-        sed -i "s/#* *DOCK_Rotatable_Bonds: *//g" TMP_stat.txt; 
-        stat=`cat TMP_stat.txt`
-        if (( $(echo "${stat} > ${dn_constraint_rot_bon}" | bc -l) )); then
-            dn_constraint_rot_bon=${stat}
-        fi	
+    grep "HBond_Acceptors:" ${system}_lig_stat_scored.mol2 > TMP_stat.txt; 
+    sed -i "s/#* *HBond_Acceptors: *//g" TMP_stat.txt
+    stat=`cat TMP_stat.txt`
+        if (( $(echo "${stat} > ${dn_constraint_H_accept}" | bc -l) )); then
+                dn_constraint_H_accept=${stat}
+        fi
 
-        grep "HBond_Acceptors:" ${system}_lig_stat_scored.mol2 > TMP_stat.txt; 
-        sed -i "s/#* *HBond_Acceptors: *//g" TMP_stat.txt
-        stat=`cat TMP_stat.txt`
-            if (( $(echo "${stat} > ${dn_constraint_H_accept}" | bc -l) )); then
-                    dn_constraint_H_accept=${stat}
-            fi
+    grep "HBond_Donors:" ${system}_lig_stat_scored.mol2 > TMP_stat.txt; 
+    sed -i "s/#* *HBond_Donors: *//g" TMP_stat.txt
+    stat=`cat TMP_stat.txt`
+        if (( $(echo "${stat} > ${dn_constraint_H_don}" | bc -l) )); then
+                dn_constraint_H_don=${stat}
+        fi
 
-        grep "HBond_Donors:" ${system}_lig_stat_scored.mol2 > TMP_stat.txt; 
-        sed -i "s/#* *HBond_Donors: *//g" TMP_stat.txt
-        stat=`cat TMP_stat.txt`
-            if (( $(echo "${stat} > ${dn_constraint_H_don}" | bc -l) )); then
-                    dn_constraint_H_don=${stat}
-            fi
+    grep "Formal_Charge:" ${system}_lig_stat_scored.mol2 > TMP_stat.txt; 
+    sed -i "s/#* *Formal_Charge: *//g" TMP_stat.txt
+    stat=`cat TMP_stat.txt`
+        if (( $(echo "${stat} > ${dn_constraint_formal_charge}" | bc -l) )); then
+                dn_constraint_formal_charge=${stat}
+        fi
+    
+	for seed in ${seeds[@]}; do
+		# move to system directory and copy in pertinent files
+		mkdir ${sysdir}/${system}/003.DN_fl_seed${seed}/
+		cd ${sysdir}/${system}/003.DN_fl_seed${seed}/
 
-        grep "Formal_Charge:" ${system}_lig_stat_scored.mol2 > TMP_stat.txt; 
-        sed -i "s/#* *Formal_Charge: *//g" TMP_stat.txt
-        stat=`cat TMP_stat.txt`
-            if (( $(echo "${stat} > ${dn_constraint_formal_charge}" | bc -l) )); then
-                    dn_constraint_formal_charge=${stat}
-            fi
+		cp ${paramdir}/vdw_AMBER_parm99.defn ./vdw.defn
+		cp ${paramdir}/flex.defn ./flex.defn
+		cp ${paramdir}/flex_drive.tbl ./flex_drive.tbl
         
         # create DOCK input file with system-specific nomenclature
 ########################################################################################
-        cat > dn.in <<EOF
+		cat > dn.in <<EOF
 conformer_search_type					denovo
-dn_fraglib_scaffold_file				${sysdir}/000.fraglib/${system}_fraglib_scaffold.mol2
-dn_fraglib_linker_file					${sysdir}/000.fraglib/${system}_fraglib_linker.mol2
-dn_fraglib_sidechain_file				${sysdir}/000.fraglib/${system}_fraglib_sidechain.mol2
+dn_fraglib_scaffold_file				${sysdir}/${system}/000.fraglib/${system}_fraglib_scaffold.mol2
+dn_fraglib_linker_file					${sysdir}/${system}/000.fraglib/${system}_fraglib_linker.mol2
+dn_fraglib_sidechain_file				${sysdir}/${system}/000.fraglib/${system}_fraglib_sidechain.mol2
 dn_user_specified_anchor				no
 dn_torenv_table						${sysdir}/${system}/000.fraglib/${system}_fraglib_torenv.dat
 dn_bias_torsions					no
@@ -206,9 +212,9 @@ EOF
 ################################################################################
 
         # run DOCK as background process
-        ${dockdir}/dock6 -i dn.in -o dn.out &	
+		${dockdir}/dock6 -i dn.in -o dn.out &	
         
-        cd ${sysdir}
+		cd ${sysdir}
         
         # Batch jobs based on number of processors
         if ((nrun % DT_NPROC == 0)); then
@@ -217,7 +223,7 @@ EOF
         fi
 
         nrun=$((nrun+1))
-
+	done
 done < ${paramdir}/system_list.txt
 
 # ensure all background DOCKing finishes
